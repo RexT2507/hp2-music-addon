@@ -1,0 +1,18 @@
+name: Tests Lua
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  mock-wow:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+
+      - name: Tester les ambiances
+        run: lua5.1 tests/mock_wow.lua

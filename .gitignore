@@ -1,0 +1,12 @@
+# Exclure les fichiers musicaux du depot
+HP2Music/Music/*
+
+# Conserver le dossier Music dans Git
+!HP2Music/Music/.gitkeep
+
+# Archives locales
+*.zip
+
+# Fichiers systeme
+.DS_Store
+Thumbs.db
