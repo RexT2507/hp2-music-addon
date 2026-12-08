@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: HP2Music |cffbca6ff- Harry Potter 2|r
+## Notes: Musiques adaptatives (AFK, danger, combat, cimetiere, nuit, zone)
+## Author: RexT
+## Version: 1.0.0
+## SavedVariables: HP2MusicDB
+
+Core\Bootstrap.lua
+Data\Tracks.lua
+Data\Playlists.lua
+Data\Zones.lua
+Core\Context.lua
+Core\Audio.lua
+Core\Commands.lua
+Core\Events.lua
