@@ -1,19 +1,70 @@
 
--- Test d'integration hors-jeu avec API WoW simulee.
--- Lancer depuis la racine du depot : lua5.1 tests/mock_wow.lua
+--[[
+    HP2Music - Mock World of Warcraft API
+    Version: 7.0.0
+
+    Integration tests without launching WoW.
+
+    Supported commands:
+      lua5.1 tests/mock_wow.lua
+
+    Or from the tests directory:
+      lua5.1 mock_wow.lua
+]]
+
+-- ==========================================
+-- 1. TEST ENVIRONMENT
+-- ==========================================
 
 local addon = {}
 
-local currentZone, currentSubZone, hour, now =
-    "Elwynn Forest", "", 12, 100
+local currentZone = "Elwynn Forest"
+local currentSubZone = ""
+local hour = 12
+local now = 100
 
-local afk, combat, playerLevel = false, false, 20
+local afk = false
+local combat = false
+local playerLevel = 20
 
 local units = {}
-local frames, timers, played = {}, {}, {}
+local frames = {}
+local timers = {}
+local played = {}
+
+local testCount = 0
 
 -- ==========================================
--- 1. SIMULATION DE L'API WORLD OF WARCRAFT
+-- 2. PROJECT ROOT DETECTION
+-- ==========================================
+
+local function fileExists(path)
+    local file = io.open(path, "r")
+
+    if file then
+        file:close()
+        return true
+    end
+
+    return false
+end
+
+local projectRoot = ""
+
+if fileExists("Core/Bootstrap.lua") then
+    projectRoot = ""
+elseif fileExists("../Core/Bootstrap.lua") then
+    projectRoot = "../"
+else
+    error(
+        "HP2Music project root not found. " ..
+        "Run the tests from the project root " ..
+        "or from the tests directory."
+    )
+end
+
+-- ==========================================
+-- 3. MOCK WOW API
 -- ==========================================
 
 DEFAULT_CHAT_FRAME = {
@@ -77,11 +128,12 @@ UnitClassification = function(unit)
 end
 
 -- ==========================================
--- 2. SIMULATION DU MOTEUR AUDIO
+-- 4. MOCK AUDIO ENGINE
 -- ==========================================
 
 PlayMusic = function(path)
     played[#played + 1] = path
+    return true
 end
 
 StopMusic = function()
@@ -89,29 +141,36 @@ StopMusic = function()
 end
 
 -- ==========================================
--- 3. SIMULATION DES EVENEMENTS WOW
+-- 5. MOCK WOW EVENTS
 -- ==========================================
 
 CreateFrame = function()
-    local f = {}
+    local frame = {}
 
-    function f:RegisterEvent()
+    function frame:RegisterEvent(event)
+        self.events = self.events or {}
+        self.events[event] = true
     end
 
-    function f:UnregisterEvent()
+    function frame:UnregisterEvent(event)
+        if self.events then
+            self.events[event] = nil
+        end
     end
 
-    function f:SetScript(_, callback)
-        self.handler = callback
+    function frame:SetScript(scriptType, callback)
+        if scriptType == "OnEvent" then
+            self.handler = callback
+        end
     end
 
-    frames[#frames + 1] = f
+    frames[#frames + 1] = frame
 
-    return f
+    return frame
 end
 
 -- ==========================================
--- 4. SIMULATION DES TIMERS WOW
+-- 6. MOCK TIMERS
 -- ==========================================
 
 C_Timer = {
@@ -124,13 +183,13 @@ C_Timer = {
 
     NewTicker = function(_, callback)
         _G.tick = callback
-    end,
+    end
 }
 
 SlashCmdList = {}
 
 -- ==========================================
--- 5. CHARGEMENT DES MODULES HP2MUSIC
+-- 7. LOAD ADDON MODULES
 -- ==========================================
 
 local files = {
@@ -141,22 +200,36 @@ local files = {
     "Core/Context.lua",
     "Core/Audio.lua",
     "Core/Commands.lua",
-    "Core/Events.lua",
+    "Core/Events.lua"
 }
 
-for _, file in ipairs(files) do
-    local chunk = assert(
-        loadfile("HP2Music/" .. file)
-    )
+print("=====================================")
+print(" HP2Music - Automated Tests")
+print("=====================================")
 
+for _, file in ipairs(files) do
+    local path = projectRoot .. file
+
+    local chunk, err = loadfile(path)
+
+    if not chunk then
+        error("Unable to load " .. path .. ": " .. tostring(err))
+    end
+
+    -- Simulate WoW addon namespace arguments.
     chunk("HP2Music", addon)
+
+    print("[LOAD] " .. file)
 end
 
 -- ==========================================
--- 6. INITIALISATION SIMULEE DE L'ADDON
+-- 8. INITIALIZE ADDON
 -- ==========================================
 
-local frame = assert(frames[1])
+local frame = assert(
+    frames[1],
+    "No WoW frame was created"
+)
 
 frame.handler(
     frame,
@@ -169,71 +242,92 @@ frame.handler(
     "PLAYER_ENTERING_WORLD"
 )
 
+-- Execute delayed initialization.
+-- Copy the scheduled timers first to avoid
+-- executing newly scheduled music timers.
+local initTimers = {}
+
 for _, timer in ipairs(timers) do
     if timer.seconds == 2 then
-        timer.callback()
+        initTimers[#initTimers + 1] = timer
     end
 end
 
--- ==========================================
--- 7. FONCTION DE VALIDATION
--- ==========================================
-
-local function check(test, message)
-    assert(test, message)
+for _, timer in ipairs(initTimers) do
+    timer.callback()
 end
 
 -- ==========================================
--- 8. TEST DU CATALOGUE MUSICAL
+-- 9. TEST HELPERS
 -- ==========================================
 
-local count = 0
+local function check(condition, message)
+    testCount = testCount + 1
 
-for _ in pairs(addon.tracks) do
-    count = count + 1
+    if not condition then
+        error(
+            "[FAIL] " .. message,
+            2
+        )
+    end
+
+    print("[PASS] " .. message)
 end
 
+local function countTracks()
+    local count = 0
+
+    for _ in pairs(addon.tracks) do
+        count = count + 1
+    end
+
+    return count
+end
+
+-- ==========================================
+-- 10. MUSIC CATALOG TESTS
+-- ==========================================
+
 check(
-    count == 57,
-    "57 pistes attendues"
+    countTracks() == 57,
+    "Music catalog contains 57 tracks"
 )
 
 check(
-    not addon.tracks[24]
-    and not addon.tracks[38]
-    and not addon.tracks[46],
-    "pistes supprimees"
+    addon.tracks[24] == nil
+    and addon.tracks[38] == nil
+    and addon.tracks[46] == nil,
+    "Removed tracks are excluded"
 )
 
--- Chaque piste des playlists doit exister.
 for name, pool in pairs(addon.playlists) do
     for _, id in ipairs(pool) do
         check(
-            addon.tracks[id],
-            "piste invalide : " .. name .. "/" .. id
+            addon.tracks[id] ~= nil,
+            "Valid playlist track: " .. name .. "/" .. id
         )
     end
 end
 
 -- ==========================================
--- 9. TEST DE L'EXPLORATION EN JOURNEE
+-- 11. EXPLORATION TEST
 -- ==========================================
 
 SlashCmdList.HP2MUSIC("on")
 
 check(
     addon.currentMode == "forest",
-    "exploration de jour"
+    "Daytime forest exploration"
 )
 
 check(
     addon.currentTrack ~= 5
     and addon.currentTrack ~= 10,
-    "musique de nuit joue de jour"
+    "Night-only tracks excluded during daytime"
 )
 
 -- ==========================================
--- 10. TEST DE L'AMBIANCE NOCTURNE
+-- 12. NIGHTTIME TEST
 -- ==========================================
 
 hour = 22
@@ -242,26 +336,25 @@ addon:Refresh(false)
 
 check(
     addon.currentMode == "night",
-    "ambiance nuit"
+    "Nighttime music activation"
 )
 
 -- ==========================================
--- 11. TEST DES CIMETIERES
+-- 13. GRAVEYARD TEST
 -- ==========================================
 
-currentSubZone =
-    "Cimetière de la Colline-aux-Corbeaux"
+currentSubZone = "Cimetière de la Colline-aux-Corbeaux"
 
 addon:Refresh(false)
 
 check(
     addon.currentMode == "cemetery"
     and addon.currentTrack == 6,
-    "ambiance cimetiere"
+    "Graveyard plays Death Day"
 )
 
 -- ==========================================
--- 12. TEST DES COMBATS
+-- 14. COMBAT TEST
 -- ==========================================
 
 combat = true
@@ -270,11 +363,11 @@ addon:Refresh(false)
 
 check(
     addon.currentMode == "combat",
-    "combat prioritaire sur cimetiere"
+    "Combat takes priority over graveyard"
 )
 
 -- ==========================================
--- 13. TEST DES ENNEMIS DANGEREUX
+-- 15. DANGEROUS ENEMY TEST
 -- ==========================================
 
 units.target = {
@@ -286,16 +379,18 @@ units.target = {
 addon:Refresh(false)
 
 check(
-    addon.currentMode == "danger"
-    and (
-        addon.currentTrack == 9
-        or addon.currentTrack == 21
-    ),
-    "menace forte"
+    addon.currentMode == "danger",
+    "High-level enemy detection"
+)
+
+check(
+    addon.currentTrack == 9
+    or addon.currentTrack == 21,
+    "Danger selects a boss soundtrack"
 )
 
 -- ==========================================
--- 14. TEST DES BOSS DE NIVEAU MASQUE
+-- 16. WORLD BOSS TEST
 -- ==========================================
 
 units.target = {
@@ -304,15 +399,13 @@ units.target = {
     rank = "worldboss"
 }
 
-addon:Refresh(false)
-
 check(
-    addon.currentMode == "danger",
-    "boss de niveau masque"
+    addon:HasDangerousMob(),
+    "World boss with hidden level is detected"
 )
 
 -- ==========================================
--- 15. TEST DU MODE AFK
+-- 17. AFK TEST
 -- ==========================================
 
 afk = true
@@ -320,9 +413,13 @@ afk = true
 addon:Refresh(false)
 
 check(
-    addon.currentMode == "afk"
-    and addon.currentTrack == 60,
-    "AFK Dumbledore"
+    addon.currentMode == "afk",
+    "AFK mode activation"
+)
+
+check(
+    addon.currentTrack == 60,
+    "AFK plays Dumbledore Theme"
 )
 
 check(
@@ -332,65 +429,78 @@ check(
         1,
         true
     ) ~= nil,
-    "fichier Dumbledore"
+    "Dumbledore audio path is correct"
 )
 
 -- ==========================================
--- 16. TEST DU RETOUR APRES AFK
+-- 18. RETURN FROM AFK
 -- ==========================================
 
 afk = false
-units.target = nil
-now = now + 6
 combat = false
+
+units.target = nil
+
 currentSubZone = ""
 hour = 12
+
+now = now + 6
 
 addon:Refresh(false)
 
 check(
-    addon.currentMode == "forest"
-    and addon.currentTrack ~= 60,
-    "retour AFK"
+    addon.currentMode == "forest",
+    "Exploration resumes after AFK"
+)
+
+check(
+    addon.currentTrack ~= 60,
+    "AFK soundtrack is stopped"
 )
 
 -- ==========================================
--- 17. TEST DES COMMANDES DU JOUEUR
+-- 19. CHAT COMMAND TESTS
 -- ==========================================
 
-local before = addon.currentTrack
+local previousTrack = addon.currentTrack
 
--- Une piste supprimee doit etre refusee.
 SlashCmdList.HP2MUSIC("play 24")
 
 check(
-    addon.currentTrack == before,
-    "num 24 doit etre refuse"
+    addon.currentTrack == previousTrack,
+    "Removed track cannot be played"
 )
 
--- Verification des parametres sauvegardes.
 SlashCmdList.HP2MUSIC("danger 7")
 
 check(
     HP2MusicDB.dangerOffset == 7,
-    "reglage sauvegarde"
+    "Danger threshold saved correctly"
 )
 
--- Verification de l'arret de l'addon.
 SlashCmdList.HP2MUSIC("off")
 
 check(
-    not HP2MusicDB.enabled
-    and not addon.currentTrack,
-    "arret"
+    HP2MusicDB.enabled == false,
+    "Addon can be disabled"
+)
+
+check(
+    addon.currentTrack == nil,
+    "Audio stops when addon is disabled"
 )
 
 -- ==========================================
--- 18. RESULTAT DES TESTS
+-- 20. FINAL RESULTS
 -- ==========================================
 
-print(
-    "OK : 57 titres, playlists, nuit, "
-    .. "cimetiere, combat, danger, "
-    .. "worldboss, AFK, commandes"
-)
+print("")
+print("=====================================")
+print(" HP2Music TEST RESULTS")
+print("=====================================")
+
+print("[SUCCESS] All tests passed!")
+print("[SUCCESS] Assertions: " .. testCount)
+print("[SUCCESS] Loaded modules: " .. #files)
+
+print("=====================================")
